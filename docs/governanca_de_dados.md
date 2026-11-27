@@ -327,6 +327,7 @@ são *roles* do PostgreSQL; na fase GCP, contas de serviço e grupos IAM por dat
 | `transformer` | `staging`, `trusted`, `analytics`, `consumption`, `quarantine`, `snapshots` | camadas anteriores | Conta de serviço do dbt |
 | `streamer` | `raw.inventory_movements_stream` | a própria, e `analytics.dim_sku_location`, o ponto de reposição que o alerta usa ([ADR-0057](adr/0057-ponto-de-reposicao-pela-demanda.md)) | Conta de serviço do Dataflow |
 | `analyst` | — | `consumption`, e em `governance` só a *view* `warehouse_provenance`, que o BI lê na transação de captura ([ADR-0054](adr/0054-procedencia-do-armazem-no-log-de-execucao.md)) | Grupo IAM no dataset das views |
+| `explorer` | — | as tabelas de `analytics`, e em `governance` só a *view* `warehouse_provenance`, para o `nl_sql`, que traduz linguagem natural contra o modelo dimensional ([ADR-0059](adr/0059-leitura-de-analytics-por-papel-proprio.md)) | Conta de serviço `mvp-explorer`, com `dataViewer` por relação |
 | `auditor` | — | `quarantine`, `governance` | Grupo IAM de auditoria |
 
 `governance` e `snapshots` não são camadas de fluxo: `governance` recebe o certificado de captura
@@ -339,14 +340,18 @@ previa: o [ADR-0031](adr/0031-aterrissagem-do-caminho-quente-em-raw.md) aterriss
 ao lado da tabela do Airbyte, e o papel acompanha o dado.
 
 Nenhum consumidor de análise recebe acesso direto a `raw`, `raw_legacy`, `staging`, `trusted` ou
-`analytics`. O contrato de consumo é a view, e o schema `consumption`
-([ADR-0008](adr/0008-schemas-do-armazem.md)) torna a regra testável por asserção de falha: um
-`SELECT` de `analyst` contra `raw` **precisa** falhar.
+`analytics`, com **uma exceção nomeada**: o `explorer` lê `analytics`
+([ADR-0059](adr/0059-leitura-de-analytics-por-papel-proprio.md)). O contrato de consumo é a view, e
+o schema `consumption` ([ADR-0008](adr/0008-schemas-do-armazem.md)) torna a regra testável por
+asserção de falha: um `SELECT` de `analyst` contra `raw` ou `analytics` **precisa** falhar, e um de
+`explorer` contra qualquer camada que não `analytics` — e qualquer objeto de `governance` que não a
+`warehouse_provenance` — também. O preço da exceção está no ADR: o consumidor de `analytics` lê o
+modelo, não um contrato estável, e acompanha a estrutura pelo pacote de metadados de cada *tag*.
 
-**Implementado e testado desde 18/09/2026.** Os cinco papéis são grupos de privilégio **sem login**
+**Implementado e testado desde 18/09/2026.** Os papéis — cinco até a v2.3.0, seis desde a v2.3.1 — são grupos de privilégio **sem login**
 no armazém, criados por `mvp_ed1.governance.garantir()` antes de todo `make dbt-build` — quem se
-conecta é membro de um deles: o superusuário do `.env`, que os assume por `set role`, e o login de
-leitura, membro de `analyst` (abaixo); não há senha por papel, como não haverá na fase GCP. A concessão é declarada onde a
+conecta é membro de um deles: o superusuário do `.env`, que os assume por `set role`, e os logins de
+leitura, cada um membro de um papel só (abaixo); não há senha por papel, como não haverá na fase GCP. A concessão é declarada onde a
 camada é declarada: `+grants` por camada no `dbt_project.yml` (quem lê, aplicado pelo dbt objeto a
 objeto ao materializar), `meta.grants` por fonte nos `_sources.yml` (`raw`, `raw_legacy` e
 `governance`, que o dbt não materializa) e `meta.writers` em ambos (quem escreve o schema). O
@@ -414,6 +419,34 @@ ACL do banco e das funções do `pg_catalog` fica fora de um *dump* por schema. 
 quem os estabelece é o `dbt-rebuild` da sequência de recuperação, e até ele o leitor não existe
 (RVL2-04). Na fase GCP, o equivalente é uma conta de serviço no grupo IAM do `analyst`, autenticada
 por federação de identidade, sem chave guardada.
+
+**Um login por consumidor (v2.3.1, 27/11/2026).** O login de leitura deixou de ser único: os logins
+são uma lista declarada, `governance.LEITORES`, uma entrada por consumidor que se conecta, cada uma
+com o par de variáveis do `.env`, o papel de que o login é membro e o nome padrão. São dois:
+`consumption_reader` (`WAREHOUSE_READER_*`), membro de `analyst`, para os consumidores das views; e
+`nl_sql_reader` (`WAREHOUSE_EXPLORER_*`), membro de `explorer` ([ADR-0059](adr/0059-leitura-de-analytics-por-papel-proprio.md)).
+Cada um recebe, do mesmo `_garantir_leitor`, **todas** as garantias descritas acima para o login de
+leitura — membro só do próprio papel, sem *admin option* nem atributo que escale, leitura como
+padrão, senha como verificador SCRAM, as revogações de `PUBLIC` — com o mesmo alcance declarado de
+"não interfere" e a mesma dependência do `dbt-rebuild` depois de uma restauração. Um papel que
+escreve nunca pode ser dado a um login de leitura (`PAPEIS_DE_LEITURA`), e dois logins com o mesmo
+nome são recusados antes de qualquer comando. A convergência vale **nos dois sentidos**: o login é
+membro só do próprio papel, e o papel de leitura tem como membro só o próprio login — ao garantir
+um leitor, qualquer outro membro do grupo sai, e renomear um login no `.env` tira o nome antigo do
+papel ao criar o novo. O alcance é o do SQL presente, e não mais: não se demonstrou a convergência
+para associações concedidas por outro *grantor*, concessões diretas ao login, propriedade de objeto
+nem execuções simultâneas. E **tirar o par do `.env` não revoga nada**: o login e a associação
+continuam no banco, porque aquele leitor só deixa de passar pela garantia; revogar é um comando
+explícito, autorizado pelo Owner ([Execução Local](execucao_local.md)). `tests/test_acesso.py` prova
+cada login por conexão de verdade, e `tests/test_papeis.py` prende a declaração: seis papéis, os
+dois leitores, nenhum escritor entre os de leitura.
+
+**Na fase GCP, declarado e não medido.** O `explorer` tem a conta `mvp-explorer` no
+`terraform/iam.tf`, como os outros, e a tradução do `+grants` lhe dá `dataViewer` por relação. Pela
+[D79](pendencias.md), todo papel lê as colunas `personal` e `confidential` também no GCP
+(`leitores_marcados` em `terraform/politicas.tf`), e o `explorer` está entre eles — a frase do
+ADR-0059 que dizia o contrário está retificada no próprio ADR. A `warehouse_provenance` não existe
+no BigQuery (Pendências V3, item 10), e nada disso foi aplicado: a fase GCP está encerrada.
 
 ---
 

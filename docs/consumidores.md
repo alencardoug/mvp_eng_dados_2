@@ -21,7 +21,7 @@
 
 | Consumidor | O que é | O que lê daqui | Por onde fala com cá |
 |---|---|---|---|
-| `nl_sql` (`~/Projetos/data/nl_sql`, privado) | Bancada de testes NL→SQL | Nada no ambiente. A importação é única e congelada (dados de 11/11/2026; dbt e glossário de `mvp_eng_dados_1@cbc5271`). Daqui só lê arquivos, para citar evidência `arquivo:linha` | Escreve as entradas nos [Achados](achados_nl_sql.md), sem *commit*; o Owner revisa e *commita* |
+| `nl_sql` (`~/Projetos/data/nl_sql`, privado) | Bancada de testes NL→SQL | Hoje, nada no ambiente: a importação em uso é a de 11/11/2026 (dbt e glossário de `mvp_eng_dados_1@cbc5271`). Decidido lá em 25/11/2026: reimportar dado, estrutura e descrições, lendo as 27 tabelas de `analytics` pelo login `nl_sql_reader`, membro de `explorer` ([ADR-0059](adr/0059-leitura-de-analytics-por-papel-proprio.md)), na `v2.3.1`. A exportação **não foi feita**. Daqui também lê arquivos, para citar evidência `arquivo:linha` | Escreve as entradas nos [Achados](achados_nl_sql.md), sem *commit*; o Owner revisa e *commita* |
 | `gdados` (`~/Projetos/gdados`) | Portal de leitura da governança, com estrutura, ambientes e conceitos | O pacote e os artefatos por *commit*. Não lê banco | `docs/alinhamento_entre_projetos.md`, no próprio repositório |
 | `bi-como-codigo` (`~/Projetos/bi-como-codigo`, público) | Vitrine de BI como código, com o portal da etapa 2.7 | As views de `consumption`, pelo login `consumption_reader`; o pacote; os artefatos por *commit* | `docs/upstream_questions.md`, no próprio repositório |
 
@@ -50,7 +50,12 @@ O `gdados` e a etapa 2.7 do BI são **dois portais que leem o mesmo pacote** (de
 
 Os três bancos (`mvp_ed1_source_db`, `mvp_ed1_legacy_db`, `mvp_ed1_warehouse_db`) são **um só
 conjunto**, herdado do `mvp_eng_dados_1` com os mesmos volumes e portas. Só este repositório os
-opera (`make`). Um consumidor que lê o armazém entra pelo próprio login, hoje só o BI.
+opera (`make`). Um consumidor que lê o armazém entra pelo próprio login, um por consumidor: o BI
+pelo `consumption_reader` (as views), o `nl_sql` pelo `nl_sql_reader` (as tabelas de `analytics`),
+cada um com o papel da [Governança §7](governanca_de_dados.md#7-regras-de-acesso-por-camada). A senha
+nasce no `.env` daqui e chega ao consumidor pelo Owner, nunca por arquivo versionado. As janelas
+não se sobrepõem: antes de abrir uma, esta sessão confere os pedidos dos outros consumidores na
+caixa de correio, e um *build* pedido por um deles também espera a janela do outro fechar.
 
 **Para ler o banco:**
 
@@ -169,7 +174,8 @@ aqui como `prevista` antes do *commit* que a faz.
 | Fim do ciclo do Bloco 5R: o dado regerado, as 16 views com o valor novo, o pacote com `on_zero_denominator` e a procedência verificada | `d40ec9d` | `gdados`, BI; o `nl_sql`, se reimportar |
 | `v2.1.0`, o fechamento da fase da base dos consumidores: o mesmo modelo e o mesmo dado de `d40ec9d`, com os documentos do fechamento e os itens em aberto do pacote atualizados (a V4 fechada; a V6 e a V7) | `eb11709` | `gdados`, BI; o `nl_sql`, se reimportar |
 | `v2.2.0`, o fechamento da reabertura da base: o dado regerado sem o exercício de *streaming* (F31) e com a compra e o estoque pela venda (V5), as descrições das relações (F32), as chaves, o destino das `relationships` e as verificações da auditoria no pacote (F34, UQ-19), a origem na quarentena das entregas (F35) e a procedência verificada | `f5a5173` | `gdados`, BI; o `nl_sql`, se reimportar |
-| `v2.3.0`, o fechamento da fase do ponto de reposição: a P12 pelo ponto de cada par (F36, ADR-0057), a `analytics.dim_sku_location` no pacote, o alerta do *streaming* pelo mesmo ponto e as amostras de registros (D95, ADR-0058) | Anunciado no aviso que acompanha a *tag* (o documento não cita o *commit* que o contém) | `gdados`, BI — **o marco a preferir**; o `nl_sql`, se reimportar |
+| `v2.3.0`, o fechamento da fase do ponto de reposição: a P12 pelo ponto de cada par (F36, ADR-0057), a `analytics.dim_sku_location` no pacote, o alerta do *streaming* pelo mesmo ponto e as amostras de registros (D95, ADR-0058) | `2bceb47` | `gdados`, BI — **o marco a preferir** |
+| `v2.3.1`, a leitura de `analytics` pelo papel `explorer` (ADR-0059): o mesmo modelo da `v2.3.0` — nenhum `.sql` de modelo, *snapshot* ou *seed* mudou — e a concessão nova. O consumidor troca junto a *tag*, o *commit* e o pacote que exige. A igualdade do dado com o da `v2.3.0` **não foi medida** | Anunciado no aviso que acompanha a *tag* | `nl_sql` (a exportação de `analytics`); `gdados` e BI não precisam migrar |
 
 ---
 

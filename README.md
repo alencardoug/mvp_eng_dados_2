@@ -97,8 +97,8 @@ As escolhas que mais definem o projeto, cada uma num ADR aceito: domínio de var
 Airbyte, dbt e Airflow desde a fase local · Terraform como infraestrutura como código · geração com
 Faker orientada a configuração · streaming de estoque com Debezium sobre Kafka Connect, Redpanda e
 Apache Beam · catálogo como código · **nove schemas no armazém**, com `governance` restrito a
-controle e auditoria · **SQLAlchemy e Alembic** · quatro níveis de classificação e cinco papéis de
-acesso · `src/` como pacote Python instalável · prefixo por tipo nos objetos de banco ·
+controle e auditoria · **SQLAlchemy e Alembic** · quatro níveis de classificação e seis papéis de
+acesso (o sexto pelo ADR-0059) · `src/` como pacote Python instalável · prefixo por tipo nos objetos de banco ·
 **volume por proporções e fator de escala**, com o alto volume fora do M6 (D68) · views e
 tabelas por camada, com incremental como exceção justificada · chaves substitutas por *hash* e
 SCD tipo 2 por *snapshot* · Cloud Composer e Airbyte em contêiner na nuvem, em janela curta ·

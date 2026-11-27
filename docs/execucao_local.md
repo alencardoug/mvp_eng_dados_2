@@ -60,9 +60,16 @@ existem — não para ser copiado e preenchido à mão. `make env` recusa sobres
 existente, porque trocar as senhas torna os volumes já criados inacessíveis. Ver
 [Política de Governança de Dados](governanca_de_dados.md#9-tratamento-de-segredos). A exceção são
 chaves que nasceram depois do `.env`: `make airflow-up` acrescenta os segredos do Airflow, e
-`make dbt-build` o login de leitura do armazém
+`make dbt-build` os logins de leitura do armazém
 ([Governança §7](governanca_de_dados.md#7-regras-de-acesso-por-camada)) — só o que falta, sem
-tocar no resto. A única troca é a da chave Fernet do Airflow que o projeto **gerava** inválida — uma linha
+tocar no resto: `WAREHOUSE_READER_USER`/`_PASSWORD` (padrão `consumption_reader`, o do BI) e
+`WAREHOUSE_EXPLORER_USER`/`_PASSWORD` (padrão `nl_sql_reader`, o do `nl_sql`). Cada `make dbt-build`
+repõe os dois como o `.env` diz: trocar a senha no `.env` troca a do banco; renomear o usuário cria o
+login novo e o tira do papel, sem apagar o antigo. **Tirar o par do `.env` não revoga o acesso** — o
+login fica no banco com o papel. Revogar é decisão do Owner, e se faz no armazém, pelo superusuário
+(`make psql-warehouse`): `revoke explorer from nl_sql_reader;` e, se for o caso,
+`drop role nl_sql_reader;` — e o par sai do `.env` no mesmo passo, senão o próximo `dbt-build` o
+recria. Depois de uma restauração, os logins só existem de novo depois do `dbt-rebuild`. A única troca é a da chave Fernet do Airflow que o projeto **gerava** inválida — uma linha
 `AIRFLOW_FERNET_KEY=` com 32 caracteres alfanuméricos: `make airflow-up` a substitui por uma válida
 (`docker/fernet.sh`, D64), porque com ela o Airflow nunca cifrou nada. Qualquer outra grafia fica como está,
 com um aviso quando não é a canônica.
