@@ -437,7 +437,7 @@ as 27 tabelas de `analytics` da `v2.3.0`. O login do BI só lê as views, e a [G
 proíbe a consumidor de análise o acesso direto a `analytics`. Abrir a exceção, e de que forma?
 
 **Decidida em 26/11/2026, por delegação do Owner (18/11/2026), na alternativa recomendada:** um sexto papel,
-`analytics_reader`, que lê as tabelas de `analytics` e a `warehouse_provenance`, declarado no dbt; um login próprio
+`explorer`, que lê as tabelas de `analytics` e a `warehouse_provenance`, declarado no dbt; um login próprio
 do `nl_sql`, membro só dele; e a exportação numa `v2.3.1`, com o mesmo modelo e o mesmo dado da `v2.3.0` mais a
 concessão, porque um *build* da `v2.3.0` não a teria. Alternativas descartadas (alargar o `analyst`, dividir o login
 do BI, exportar com o superusuário, só as views) e custo aceito no

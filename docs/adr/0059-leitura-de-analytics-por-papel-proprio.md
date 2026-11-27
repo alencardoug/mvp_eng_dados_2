@@ -39,7 +39,7 @@ quebra a regra inviolável 3 (nenhuma camada editada manualmente).
 
 | Alternativa | A favor | Contra |
 |---|---|---|
-| **A. Papel novo `analytics_reader`, sem login, que lê as tabelas de `analytics` e a `warehouse_provenance`, declarado no `+grants` da camada; e um login próprio do `nl_sql`, membro só dele, com as garantias do login do BI** (recomendada) | O menor privilégio que atende: o BI continua só nas views. Uma credencial por consumidor, que se revoga e se atribui sozinha. A concessão nasce de código, como as outras, e o `test_acesso` prova o permitido e o negado. No GCP, vira uma conta de serviço a mais pela tradução que já existe | Um sexto papel, que muda a matriz da Governança §7. O código do leitor deixa de ser único e precisa ser generalizado numa área que levou sete rodadas de revisão no lote 2 da v1.1.0. Exige uma versão nova (a concessão não existe na `v2.3.0`) |
+| **A. Papel novo `explorer`, sem login, que lê as tabelas de `analytics` e a `warehouse_provenance`, declarado no `+grants` da camada; e um login próprio do `nl_sql`, membro só dele, com as garantias do login do BI** (recomendada) | O menor privilégio que atende: o BI continua só nas views. Uma credencial por consumidor, que se revoga e se atribui sozinha. A concessão nasce de código, como as outras, e o `test_acesso` prova o permitido e o negado. No GCP, vira uma conta de serviço a mais pela tradução que já existe | Um sexto papel, que muda a matriz da Governança §7. O código do leitor deixa de ser único e precisa ser generalizado numa área que levou sete rodadas de revisão no lote 2 da v1.1.0. Exige uma versão nova (a concessão não existe na `v2.3.0`) |
 | B. Dar `analytics` ao `analyst` | Nenhum papel novo; o login do BI já existe | Amplia o acesso do BI, que não pediu. Desfaz para todos os consumidores o "contrato é a view", que é a asserção testável da §7 |
 | C. O `nl_sql` usa o login do BI, com a alternativa B | Nenhum código no leitor | Os dois consumidores na mesma credencial: sem atribuição, e a rotação de um derruba o outro. Herda o contra da B |
 | D. A exportação roda daqui, com a credencial do pipeline (superusuário) | Nenhuma concessão nova, nenhuma tag nova; cerca de 1 h | O consumidor passa a ler com o superusuário, o que o login de leitura existe para evitar (Governança §7). O código do `nl_sql` rodaria com o privilégio do pipeline |
@@ -47,16 +47,17 @@ quebra a regra inviolável 3 (nenhuma camada editada manualmente).
 
 ## Decisão
 
-Um sexto papel, `analytics_reader`, sem login, lê todas as tabelas de `analytics` e, em `governance`, só a
-`warehouse_provenance`, por concessão declarada no dbt. Um login próprio do `nl_sql`, membro só desse papel, é
-criado e reposto pelo `garantir()` com as mesmas garantias do login do BI. A exportação se faz na versão que
+Um sexto papel, `explorer`, sem login, lê todas as tabelas de `analytics` e, em `governance`, só a
+`warehouse_provenance`, por concessão declarada no dbt. O nome é uma palavra só, como os outros cinco, porque o
+id da conta de serviço do GCP (`mvp-<papel>`) aceita só letras minúsculas, dígitos e hífen. Um login próprio do
+`nl_sql`, membro só desse papel, é criado e reposto pelo `garantir()` com as mesmas garantias do login do BI. A exportação se faz na versão que
 contém a concessão.
 
 ## Consequências
 
 - **Positivas:** o `nl_sql` lê o modelo dimensional sem superusuário e sem alargar o BI. Cada consumidor que se
   conecta tem a própria credencial. A regra da §7 continua testável por asserção de falha, agora com uma
-  exceção nomeada: `analyst` continua recusado em `analytics`, `analytics_reader` é recusado em tudo menos
+  exceção nomeada: `analyst` continua recusado em `analytics`, `explorer` é recusado em tudo menos
   `analytics` e a `warehouse_provenance`.
 - **Negativas:**
   - O "contrato é a view" deixa de valer para todo consumidor. Um consumidor de `analytics` lê o modelo, e não um
@@ -69,7 +70,7 @@ contém a concessão.
   - A exportação não pode ser na `v2.3.0`: sai uma `v2.3.1`, com o mesmo modelo e o mesmo dado e a concessão nova.
     O `nl_sql` troca o commit que exige, e o pacote dela muda nos `grants_select` de `analytics`.
 - **Paridade com o GCP:** a tradução do `+grants` (`dbt/macros/grants_no_bigquery.sql`) dá
-  `roles/bigquery.dataViewer` por relação à conta de serviço `mvp-analytics_reader`, criada no `terraform/iam.tf`
+  `roles/bigquery.dataViewer` por relação à conta de serviço `mvp-explorer`, criada no `terraform/iam.tf`
   como as outras, uma por papel de `governance.PAPEIS`. A autenticação é por federação de identidade, sem chave
   guardada. As 9 colunas `personal` têm *policy tag* ([ADR-0025](0025-policy-tags-por-fluxo-automatizado.md)), e
   a conta não recebe `fineGrainedReader`: no GCP elas ficam negadas ao papel. Essa diferença em relação à fase local,
