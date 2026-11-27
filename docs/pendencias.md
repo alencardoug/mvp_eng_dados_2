@@ -13,8 +13,8 @@
 | Etapa atual | Etapa 13 — replicação no GCP com Terraform (M6). O estado dela, e o das anteriores, é do [Plano de Desenvolvimento](plano_de_desenvolvimento.md) |
 | Aprovações pendentes | 0 |
 | Verificações e trabalho adiados | 4 (V1, da revisão da v1.1.0, lotes 1 a 3, registrada em 05/11/2026; V2, a governança e a documentação para quando não houver mais pendências, registrada em 10/11/2026; V3, o que o fechamento da Etapa 13 deixa, registrada em 13/11/2026; V8, a paridade multicloud e o grão estruturado para o `nl_sql`, registrada em 20/11/2026). A V5, a V6 e a V7 foram implementadas na reabertura da base e fecharam com a `v2.2.0` (§1.1) |
-| Decisões pendentes | 1 (D43, adiada de propósito para a fase GCP e **medida em 07/11/2026**). A D63 e a D64, levantadas em 04/10/2026, foram respondidas em 17/11/2026 e implementadas na reabertura da base, que fechou com a `v2.2.0` (§2). A D65 e a D67 foram fechadas pela v1.1.0, a D68 a D74 na abertura da Etapa 13, a D76 e a D77 no G1 dela, a D62 e a D78 no G2.3, a D79 no G4, a D80 no G5, a D81 no G2.4, a D82 e a D83 no G2.3, a D84 a D87 na revisão dos roteiros da janela, a D88 a D90 na revisão das correções de terça, a D91 na revisão da governança para o portal, a D92 na separação do `mvp_eng_dados_2`, a D66 na fase da base dos consumidores, a D63, a D64 e a D93 na reabertura da base, a D94 na abertura da fase do F36, e a D95 nela, a pedido do `gdados` (§2) |
-| Última revisão | 20/11/2026 — V8 registrada, a partir do aviso do `gdados`; 19/11/2026 — V5, V6 e V7 fechadas, implementadas na reabertura da base, e a D63 e a D64 dadas por implementadas (UQ-22 do BI); 19/11/2026 — D95 levantada e decidida, a pedido do `gdados` (ADR-0058); 18/11/2026 — D94 levantada e decidida, na abertura da fase do F36 (ADR-0057); 17/11/2026 — a reabertura da base: D63 e D64 respondidas, V5 a V7 incluídas, D93 decidida (§2); 17/11/2026 — V4 medida, explicada e **fechada** no aceite da `v2.1.0`; V6 e V7 registradas; V2 com o G06, a Q6 e o pacote feitos; 16/11/2026 — V4 com a forma escolhida (Q42); V5 registrada; 14/11/2026 — D66 decidida (ADR-0053); V4 registrada, com o ADR-0052 (giro pelo estoque médio do trimestre); 13/11/2026 — D92: o projeto continua no `mvp_eng_dados_2`; M6 aceito com ressalvas; V3 registrada; V1 com o recorte da Etapa 13; 10/11/2026, noite — D91 levantada e decidida; V2 com G01 a G05 fechados; 10/11/2026 — D88 a D90 levantadas pela revisão das correções de terça e decididas; V2 registrada; 08/11/2026 — D84 a D87 levantadas pela revisão dos roteiros da janela e decididas; 07/11/2026 — D76 decidida, D43 medida, D77 levantada e decidida, no G1 da Etapa 13; D62 e D78 no G2.3; D79 no G4; D80 no G5; D81 no G2.4; D82 e D83 no G2.3 (08/11) |
+| Decisões pendentes | 1 (D43, adiada de propósito para a fase GCP e **medida em 07/11/2026**). A D63 e a D64, levantadas em 04/10/2026, foram respondidas em 17/11/2026 e implementadas na reabertura da base, que fechou com a `v2.2.0` (§2). A D65 e a D67 foram fechadas pela v1.1.0, a D68 a D74 na abertura da Etapa 13, a D76 e a D77 no G1 dela, a D62 e a D78 no G2.3, a D79 no G4, a D80 no G5, a D81 no G2.4, a D82 e a D83 no G2.3, a D84 a D87 na revisão dos roteiros da janela, a D88 a D90 na revisão das correções de terça, a D91 na revisão da governança para o portal, a D92 na separação do `mvp_eng_dados_2`, a D66 na fase da base dos consumidores, a D63, a D64 e a D93 na reabertura da base, a D94 na abertura da fase do F36, e a D95 nela, a pedido do `gdados`, e a D96, a pedido do `nl_sql` (§2) |
+| Última revisão | 26/11/2026 — D96 levantada e decidida por delegação, a partir do pedido do `nl_sql` (ADR-0059); 20/11/2026 — V8 registrada, a partir do aviso do `gdados`; 19/11/2026 — V5, V6 e V7 fechadas, implementadas na reabertura da base, e a D63 e a D64 dadas por implementadas (UQ-22 do BI); 19/11/2026 — D95 levantada e decidida, a pedido do `gdados` (ADR-0058); 18/11/2026 — D94 levantada e decidida, na abertura da fase do F36 (ADR-0057); 17/11/2026 — a reabertura da base: D63 e D64 respondidas, V5 a V7 incluídas, D93 decidida (§2); 17/11/2026 — V4 medida, explicada e **fechada** no aceite da `v2.1.0`; V6 e V7 registradas; V2 com o G06, a Q6 e o pacote feitos; 16/11/2026 — V4 com a forma escolhida (Q42); V5 registrada; 14/11/2026 — D66 decidida (ADR-0053); V4 registrada, com o ADR-0052 (giro pelo estoque médio do trimestre); 13/11/2026 — D92: o projeto continua no `mvp_eng_dados_2`; M6 aceito com ressalvas; V3 registrada; V1 com o recorte da Etapa 13; 10/11/2026, noite — D91 levantada e decidida; V2 com G01 a G05 fechados; 10/11/2026 — D88 a D90 levantadas pela revisão das correções de terça e decididas; V2 registrada; 08/11/2026 — D84 a D87 levantadas pela revisão dos roteiros da janela e decididas; 07/11/2026 — D76 decidida, D43 medida, D77 levantada e decidida, no G1 da Etapa 13; D62 e D78 no G2.3; D79 no G4; D80 no G5; D81 no G2.4; D82 e D83 no G2.3 (08/11) |
 
 ---
 
@@ -429,6 +429,20 @@ cada lote e estão no histórico em `28044c7^`, `20ea4f3^` e `4cf41ff^`.
 ---
 
 ## 2. Decisões já fechadas
+
+### D96 — a leitura de `analytics` pelo `nl_sql` (decidida em 26/11/2026)
+
+**Pergunta:** o `nl_sql` pediu pela caixa de correio, em 25/11/2026, um login de leitura "como o do BI" para exportar
+as 27 tabelas de `analytics` da `v2.3.0`. O login do BI só lê as views, e a [Governança §7](governanca_de_dados.md#7-regras-de-acesso-por-camada)
+proíbe a consumidor de análise o acesso direto a `analytics`. Abrir a exceção, e de que forma?
+
+**Decidida em 26/11/2026, por delegação do Owner (18/11/2026), na alternativa recomendada:** um sexto papel,
+`analytics_reader`, que lê as tabelas de `analytics` e a `warehouse_provenance`, declarado no dbt; um login próprio
+do `nl_sql`, membro só dele; e a exportação numa `v2.3.1`, com o mesmo modelo e o mesmo dado da `v2.3.0` mais a
+concessão, porque um *build* da `v2.3.0` não a teria. Alternativas descartadas (alargar o `analyst`, dividir o login
+do BI, exportar com o superusuário, só as views) e custo aceito no
+[ADR-0059](adr/0059-leitura-de-analytics-por-papel-proprio.md). A implementação passa por revisão de outro agente
+antes da janela.
 
 ### D95 — as amostras de registros para o portal `gdados` (decidida em 19/11/2026)
 

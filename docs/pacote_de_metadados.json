@@ -96131,7 +96131,7 @@
       "tests/test_verificador_adr.py",
       "tests/test_vigencia_em_utc.py"
     ],
-    "inputs_sha256": "83e6c65aadc65d8bc5670699dc5f55fb7cb0bc413ef4a51031dcc7b6ecaa9007",
+    "inputs_sha256": "321a975cf0983a4beaf62c41631dbfa80b3bbf46b7141d0f38bf63db90ab2167",
     "link_base": "docs/",
     "tree_dirty_at_generation": true,
     "warehouse": {

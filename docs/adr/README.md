@@ -95,6 +95,7 @@ decisão.
 | [0056](0056-chaves-declaradas-em-analytics.md) | Declarar as chaves de `analytics` com contrato, e manter as FKs fora da execução dos modelos | Aceita | Q4 e Q34 a Q38 do plano da base dos consumidores |
 | [0057](0057-ponto-de-reposicao-pela-demanda.md) | Derivar o ponto de reposição da demanda de cada par, com uma regra só para a P12 e o alerta | Aceita | D94 |
 | [0058](0058-amostras-de-registros-para-o-publico.md) | Publicar amostras de registros num arquivo próprio, com o campo pessoal mascarado para o público anônimo | Aceita | D95 |
+| [0059](0059-leitura-de-analytics-por-papel-proprio.md) | Abrir a leitura de `analytics` a um consumidor por um papel próprio, com login próprio | Aceita | D96 |
 
 ---
 
