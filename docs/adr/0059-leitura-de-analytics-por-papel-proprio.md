@@ -82,3 +82,25 @@ contém a concessão.
   - [Execução Local](../execucao_local.md): as variáveis do segundo login no `.env`;
   - [`.env.example`](../../.env.example): as variáveis, sem valor;
   - [README](../../README.md), *Decisões já tomadas*: seis papéis.
+
+## Retificação de 27/11/2026
+
+O texto acima é o aceito em 26/11/2026 e não foi alterado. A revisão da implementação por outro agente (rodada 1,
+RVLN-1-01) mostrou que o parágrafo **Paridade com o GCP** afirma o contrário do que o Terraform declara, e que duas
+frases dizem mais do que foi medido. Decidido por delegação do Owner (18/11/2026), na alternativa recomendada:
+
+- **As colunas marcadas, nas duas fases.** Desde a [D79](../pendencias.md#d79--as-policy-tags-quais-níveis-quem-cria-quem-lê-quando-o-fluxo-roda-decidida-em-07112026),
+  todo papel de `governance.PAPEIS` recebe `roles/datacatalog.categoryFineGrainedReader` nas *tags* `personal` e
+  `confidential` (`terraform/politicas.tf`, `leitores_marcados`, derivado de `local.roles`), e a negação se prova com
+  a conta `mvp-prova-sem-leitura`, sem concessão. O `explorer`, por estar em `local.roles`, recebe as duas. Fica
+  assim: o papel lê as 9 colunas `personal` **e as 37 `confidential`** de `analytics` também no GCP, como os outros
+  cinco e como na fase local. A alternativa — tirar o `explorer` de `leitores_marcados` para cumprir o texto — criava
+  uma assimetria entre as fases que a D79 não tem e negava no GCP 46 colunas a um consumidor que exporta as tabelas
+  inteiras. Não há diferença entre as fases a aceitar; a frase "no GCP elas ficam negadas ao papel" está errada.
+  `tests/test_papeis.py` prende a derivação: todo papel lê coluna marcada.
+- **A procedência no GCP.** A view `warehouse_provenance` e o IAM dela não existem no BigQuery (Pendências V3, item
+  10): a leitura dela pelo `explorer`, como pelo `analyst`, não tem par na nuvem ainda. É o limite anterior, não um
+  novo; a paridade desta decisão é declarada, não medida — a fase GCP está encerrada (Q14).
+- **"O mesmo dado".** O que se sabe é que não há mudança de transformação entre a `v2.3.0` e a `v2.3.1`: nenhum `.sql`
+  de modelo, *snapshot* ou *seed* mudou, e as 27 relações do pacote só diferem em `grants_select`. A igualdade do
+  dado exportado com o da `v2.3.0` **não foi medida**; é a intenção da janela, não um resultado.

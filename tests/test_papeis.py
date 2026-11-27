@@ -18,6 +18,7 @@ from mvp_ed1.governance import LEITORES, PAPEIS, PAPEIS_DE_LEITURA
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 MACRO = RAIZ / "dbt" / "macros" / "grants_no_bigquery.sql"
 IAM = RAIZ / "terraform" / "iam.tf"
+POLITICAS = RAIZ / "terraform" / "politicas.tf"
 
 #: O id de conta de serviço do GCP: de 6 a 30 caracteres, minúsculas, dígitos e hífen, começando por
 #: letra e sem terminar em hífen. A conta é `mvp-<papel>` (`bigquery__apply_grants`, `iam.tf`).
@@ -34,6 +35,20 @@ def test_o_terraform_cria_uma_conta_por_papel() -> None:
     bloco = re.search(r"roles = \{(.*?)\n  \}", IAM.read_text(encoding="utf-8"), re.S)
     assert bloco, "iam.tf não declara mais `local.roles`"
     assert re.findall(r"^\s+([a-z_]+)\s+=", bloco.group(1), re.M) == list(PAPEIS)
+
+
+def test_todo_papel_le_coluna_marcada_no_gcp() -> None:
+    """D79 e a retificação do ADR-0059 (RVLN-1-01): cada papel de `PAPEIS` recebe a leitura das *tags*
+    `confidential` e `personal`, como lê essas colunas na fase local, que não tem segurança por coluna. A
+    negação se prova à parte, com `mvp-prova-sem-leitura`. Um filtro que tirasse um papel daqui abriria
+    entre as fases uma diferença que nenhuma decisão aceitou."""
+    texto = POLITICAS.read_text(encoding="utf-8")
+    assert 'niveis_marcados = var.enable_cheap ? toset(["confidential", "personal"]) : toset([])' in texto
+    bloco = re.search(r"leitores_marcados = var\.enable_cheap \? merge\((.*?)\n  \) : \{\}", texto, re.S)
+    assert bloco, "politicas.tf não declara mais `leitores_marcados` como antes"
+    assert "{ for papel in keys(local.roles) : papel => google_service_account.role[papel].member }," in bloco.group(1)
+    assert " if " not in bloco.group(1), "um papel filtrado da leitura das tags"
+    assert "setproduct(tolist(local.niveis_marcados), keys(local.leitores_marcados))" in texto
 
 
 def test_cada_papel_da_um_id_de_conta_que_o_gcp_aceita() -> None:
