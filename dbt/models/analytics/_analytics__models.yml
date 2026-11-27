@@ -1493,10 +1493,11 @@ models:
     meta:
       domain: estoque
     # O alerta do *streaming* lê o ponto de cada par no lançamento (ADR-0057, Q76): o `streamer` lê esta
-    # relação, e só ela, em `analytics`. A lista é a completa, como a da camada.
+    # relação, e só ela, em `analytics`. A lista é a completa, como a da camada: substitui a dela, e por
+    # isso repete o `explorer` (ADR-0059).
     config:
       grants:
-        select: [transformer, streamer]
+        select: [explorer, transformer, streamer]
     description: >
       **Grão: um par SKU × armazém por origem** — `(source_system, warehouse_natural_key,
       product_natural_key)`, tipo 1, com o ponto de reposição derivado da demanda do par (ADR-0057). A

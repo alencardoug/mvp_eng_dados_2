@@ -1,7 +1,7 @@
 """Acesso por papel: o que a Governança §7 declara é o que o armazém concede — e nada mais.
 
-Os cinco papéis do ADR-0011 existem como grupos de privilégio sem login
-(`mvp_ed1.governance`, migração `0003_papeis_de_acesso`). A concessão é
+Os seis papéis (ADR-0011, e o `explorer` do ADR-0059) existem como grupos de
+privilégio sem login (`mvp_ed1.governance.PAPEIS`). A concessão é
 declarada onde a camada é declarada — `+grants` e `meta.writers` no
 `dbt_project.yml`, `meta.grants` e `meta.writers` nos `_sources.yml` — e
 aplicada pelo dbt objeto a objeto e pelo `on-run-end` schema a schema
@@ -17,10 +17,11 @@ falhar com *permission denied*. `set role` avalia privilégios como se o papel
 tivesse feito o login (PostgreSQL, SET ROLE), e por isso não há senha por
 papel no `.env`: quem se conecta é o superusuário, que os assume.
 
-A exceção é o **login de leitura** (`WAREHOUSE_READER_*`, membro de `analyst`),
-e por isso a prova dele é outra: uma conexão de verdade com ele — não `set
-role` a partir do superusuário —, que lê `consumption`, é recusada nas demais
-camadas, não escreve e não escala.
+A exceção são os **logins de leitura** (`governance.LEITORES`, um por
+consumidor de fora, cada um membro de um papel de leitura), e por isso a prova
+deles é outra: uma conexão de verdade com cada um — não `set role` a partir do
+superusuário —, que lê o que o papel dele lê, é recusada no resto, não escreve
+e não escala.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
 from mvp_ed1.db import WAREHOUSE, database_url, reader_url
-from mvp_ed1.governance import FECHADAS_A_PUBLIC, LEITOR_USUARIO, PAPEIS, PAPEL_DO_LEITOR
+from mvp_ed1.governance import FECHADAS_A_PUBLIC, LEITORES, PAPEIS, PAPEIS_DE_LEITURA
 
 pytestmark = pytest.mark.integracao
 
@@ -51,7 +52,7 @@ POLITICA: dict[str, dict[str, list[str]]] = {
     "raw_legacy":  {"le": ["transformer"],            "escreve": ["ingestor"]},
     "staging":     {"le": ["transformer"],            "escreve": ["transformer"]},
     "trusted":     {"le": ["transformer"],            "escreve": ["transformer"]},
-    "analytics":   {"le": ["transformer"],            "escreve": ["transformer"]},
+    "analytics":   {"le": ["explorer", "transformer"], "escreve": ["transformer"]},
     "consumption": {"le": ["analyst", "transformer"], "escreve": ["transformer"]},
     "quarantine":  {"le": ["auditor", "transformer"], "escreve": ["transformer"]},
     "snapshots":   {"le": ["transformer"],            "escreve": ["transformer"]},
@@ -65,15 +66,21 @@ EXCECOES: dict[tuple[str, str], dict[str, list[str]]] = {
     # O log de execução (ADR-0054): o dbt o abre e fecha; leem o auditor e o dbt.
     ("governance", "dbt_invocations"): {"select": ["auditor", "transformer"], "insert": ["transformer"],
                                         "update": ["transformer"]},
-    # A procedência, que o BI lê pelo login de leitura na transação de captura (ADR-0054; Owner, 15/11/2026).
-    ("governance", "warehouse_provenance"): {"select": ["analyst", "auditor", "transformer"]},
+    # A procedência, que o BI lê pelo login de leitura na transação de captura (ADR-0054; Owner, 15/11/2026),
+    # e o `nl_sql` na da exportação (ADR-0059).
+    ("governance", "warehouse_provenance"): {"select": ["analyst", "auditor", "explorer", "transformer"]},
     # O ponto de reposição de cada par, que o alerta do *streaming* lê no lançamento (ADR-0057, Q76): o
-    # `streamer` lê esta relação e nenhuma outra de `analytics`.
-    ("analytics", "dim_sku_location"): {"select": ["streamer", "transformer"]},
+    # `streamer` lê esta relação e nenhuma outra de `analytics`; o `explorer` lê a camada inteira.
+    ("analytics", "dim_sku_location"): {"select": ["explorer", "streamer", "transformer"]},
 }
 
-#: O que o `analyst` lê fora de `consumption`: só a view da procedência, nunca a tabela do log.
-FORA_DE_CONSUMPTION_DO_ANALYST = ["governance.warehouse_provenance"]
+#: O que cada papel de leitura alcança, escrito por extenso e não derivado da POLITICA: a camada
+#: inteira e, fora dela, só estas relações — a view da procedência, nunca a tabela do log. É o oráculo
+#: independente para os papéis que um consumidor de fora recebe (ADR-0054, ADR-0059).
+ALCANCE_DE_LEITURA: dict[str, tuple[str, list[str]]] = {
+    "analyst": ("consumption", ["governance.warehouse_provenance"]),
+    "explorer": ("analytics", ["governance.warehouse_provenance"]),
+}
 
 ATERRISSAGEM = ("raw", "inventory_movements_stream")
 
@@ -187,17 +194,18 @@ def test_o_declarado_e_a_politica_da_governanca(declaradas) -> None:
     assert divergentes == [], "\n".join(divergentes[:15])
 
 
-def test_a_politica_so_cita_os_papeis_do_adr_0011() -> None:
+def test_a_politica_so_cita_os_papeis_declarados() -> None:
     citados = {p for regra in POLITICA.values() for lista in regra.values() for p in lista}
     citados |= {p for regra in EXCECOES.values() for lista in regra.values() for p in lista}
     assert citados == set(PAPEIS)
+    assert set(ALCANCE_DE_LEITURA) == PAPEIS_DE_LEITURA
 
 
 # ── Os papéis existem ─────────────────────────────────────────────────────────
 
 
 def test_os_papeis_existem_sem_login_e_sem_superpoderes(motor) -> None:
-    """Os cinco do ADR-0011, como grupos: sem login, sem `superuser` — e nenhum grupo além deles."""
+    """Os seis de `PAPEIS`, como grupos: sem login, sem `superuser` — e nenhum grupo além deles."""
     with motor.connect() as conexao:
         linhas = conexao.execute(text(
             "select rolname, rolcanlogin, rolsuper from pg_roles where not rolcanlogin and rolname not like 'pg\\_%'"
@@ -222,15 +230,20 @@ def test_cada_papel_le_exatamente_o_que_a_politica_permite(leituras, materializa
     assert divergentes == [], "\n".join(divergentes[:20])
 
 
-def test_o_perfil_de_analise_nao_alcanca_raw_staging_nem_trusted(leituras, materializadas) -> None:
-    """O critério da Etapa 11, pelo nome: `analyst` lê `consumption` inteira e, fora dela, só a view da
-    procedência (ADR-0054) — que tem de estar entre as sondadas, e a tabela do log, negada."""
-    alcancou = sorted(f"{s}.{t}" for (p, s, t), ok in leituras.items() if p == "analyst" and ok and s != "consumption")
-    assert alcancou == FORA_DE_CONSUMPTION_DO_ANALYST, f"analyst alcançou: {alcancou}"
-    assert leituras[("analyst", "governance", "dbt_invocations")] is False
-    nao_leu = sorted(f"{s}.{t}" for (p, s, t), ok in leituras.items() if p == "analyst" and not ok and s == "consumption")
-    assert nao_leu == [], f"analyst não leu em consumption: {nao_leu}"
-    assert {s for s, _ in materializadas} >= {"raw", "staging", "trusted", "consumption"}
+@pytest.mark.parametrize("papel", sorted(ALCANCE_DE_LEITURA))
+def test_o_papel_de_leitura_alcanca_a_propria_camada_e_fora_dela_so_a_procedencia(
+        papel, leituras, materializadas) -> None:
+    """O critério da Etapa 11, pelo nome, para cada papel de leitura: `analyst` lê `consumption` inteira e
+    não alcança `raw`, `staging`, `trusted` nem `analytics`; `explorer` lê `analytics` inteira e não
+    alcança as outras camadas, nem as views (ADR-0059). Fora da camada, os dois leem só a view da
+    procedência (ADR-0054) — que tem de estar entre as sondadas —, e a tabela do log é negada."""
+    camada, fora = ALCANCE_DE_LEITURA[papel]
+    alcancou = sorted(f"{s}.{t}" for (p, s, t), ok in leituras.items() if p == papel and ok and s != camada)
+    assert alcancou == fora, f"{papel} alcançou: {alcancou}"
+    assert leituras[(papel, "governance", "dbt_invocations")] is False
+    nao_leu = sorted(f"{s}.{t}" for (p, s, t), ok in leituras.items() if p == papel and not ok and s == camada)
+    assert nao_leu == [], f"{papel} não leu em {camada}: {nao_leu}"
+    assert {s for s, _ in materializadas} >= {"raw", "staging", "trusted", "analytics", "consumption"}
 
 
 def test_cada_papel_escreve_so_onde_a_politica_permite(motor, materializadas) -> None:
@@ -270,21 +283,37 @@ def test_a_aterrissagem_do_caminho_quente_aceita_so_o_streamer(motor, materializ
     assert divergentes == []
 
 
-# ── O login de leitura, conectado como ele mesmo ──────────────────────────────
+# ── Os logins de leitura, cada um conectado como ele mesmo ────────────────────
+
+
+@pytest.fixture(scope="module", params=LEITORES, ids=lambda declaracao: declaracao.papel)
+def declarado(request):
+    """`(Leitor, usuário)` de cada login de `governance.LEITORES`: todos têm de estar no `.env`."""
+    declaracao = request.param
+    usuario = os.environ.get(declaracao.usuario)
+    if not usuario:
+        pytest.fail(f"sem {declaracao.usuario} no .env: acrescente as chaves de .env.example e rode `make dbt-build`")
+    return declaracao, usuario
 
 
 @pytest.fixture(scope="module")
-def leitor(motor):
+def leitor(declarado):
     """Conexão com o login de leitura — a credencial dele, não `set role` do superusuário."""
-    if not os.environ.get(LEITOR_USUARIO):
-        pytest.fail(f"sem {LEITOR_USUARIO} no .env: acrescente as chaves de .env.example e rode `make dbt-build`")
-    leitor = create_engine(reader_url(), poolclass=NullPool)
-    yield leitor
-    leitor.dispose()
+    declaracao, _ = declarado
+    motor_do_leitor = create_engine(reader_url(declaracao.usuario, declaracao.senha), poolclass=NullPool)
+    yield motor_do_leitor
+    motor_do_leitor.dispose()
 
 
-def test_o_login_de_leitura_e_membro_so_de_analyst_e_sem_superpoderes(motor) -> None:
-    usuario = os.environ.get(LEITOR_USUARIO)
+def _membros(conexao, papel: str) -> list[str]:
+    return conexao.execute(text(
+        "select u.rolname from pg_auth_members m join pg_roles g on g.oid = m.roleid"
+        " join pg_roles u on u.oid = m.member where g.rolname = :p order by 1"
+    ), {"p": papel}).scalars().all()
+
+
+def test_o_login_de_leitura_e_membro_so_do_proprio_papel_e_sem_superpoderes(motor, declarado) -> None:
+    declaracao, usuario = declarado
     with motor.connect() as conexao:
         atributos = conexao.execute(text(
             "select rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls"
@@ -294,22 +323,26 @@ def test_o_login_de_leitura_e_membro_so_de_analyst_e_sem_superpoderes(motor) -> 
             "select g.rolname, m.admin_option from pg_auth_members m join pg_roles g on g.oid = m.roleid"
             " join pg_roles u on u.oid = m.member where u.rolname = :u"
         ), {"u": usuario}).all()
-        membros = conexao.execute(text(
-            "select count(*) from pg_auth_members m join pg_roles g on g.oid = m.roleid where g.rolname = :u"
-        ), {"u": usuario}).scalar_one()
+        membros_do_login = _membros(conexao, usuario)
+        membros_do_papel = _membros(conexao, declaracao.papel)
     assert tuple(atributos) == (True, True, False, False, False, False, False)
-    assert [tuple(p) for p in papeis] == [(PAPEL_DO_LEITOR, False)]
-    assert membros == 0, "alguém herda do login de leitura"
+    assert [tuple(p) for p in papeis] == [(declaracao.papel, False)]
+    assert membros_do_login == [], "alguém herda do login de leitura"
+    assert membros_do_papel == [usuario], f"{declaracao.papel} tem membro além do próprio login"
 
 
-def test_o_login_de_leitura_le_consumption_e_nada_mais(leitor, materializadas, record_property) -> None:
-    """O login dos consumidores: `consumption` inteira e, fora dela, só a view da procedência (ADR-0054)."""
-    assert set(FORA_DE_CONSUMPTION_DO_ANALYST) <= {f"{s}.{t}" for s, t in materializadas}
+def test_o_login_de_leitura_le_o_alcance_do_papel_e_nada_mais(declarado, leitor, materializadas,
+                                                               record_property) -> None:
+    """Cada login: a camada do papel inteira e, fora dela, só a view da procedência (ADR-0054, ADR-0059)."""
+    declaracao, _ = declarado
+    camada, fora = ALCANCE_DE_LEITURA[declaracao.papel]
+    assert set(fora) <= {f"{s}.{t}" for s, t in materializadas}
+    assert any(s == camada for s, _ in materializadas)
     divergentes: list[str] = []
     with leitor.connect().execution_options(isolation_level="AUTOCOMMIT") as conexao:
         for schema, tabela in materializadas:
             conseguiu = _tenta(conexao, f"select 1 from {schema}.{tabela} limit 0")
-            if conseguiu != (schema == "consumption" or f"{schema}.{tabela}" in FORA_DE_CONSUMPTION_DO_ANALYST):
+            if conseguiu != (schema == camada or f"{schema}.{tabela}" in fora):
                 divergentes.append(f"{'leu' if conseguiu else 'não leu'} {schema}.{tabela}")
     record_property("probes", len(materializadas))
     assert divergentes == [], "\n".join(divergentes[:20])
@@ -338,16 +371,17 @@ def test_o_login_de_leitura_nao_escreve(leitor, materializadas) -> None:
         assert conexao.execute(text("show default_transaction_read_only")).scalar_one() == "on"
 
 
-def test_nenhuma_assinatura_fechada_a_public_executa_pelo_leitor(motor) -> None:
+def test_nenhuma_assinatura_fechada_a_public_executa_pelo_leitor(motor, declarado) -> None:
     """Toda assinatura de cada nome de `FECHADAS_A_PUBLIC`, e não só as que o teste acima chama."""
+    _, usuario = declarado
     with motor.connect() as conexao:
         abertas = conexao.execute(text(
             "select p.oid::regprocedure::text from pg_proc p where p.pronamespace = 'pg_catalog'::regnamespace"
             " and p.proname = any(:n) and has_function_privilege(:u, p.oid, 'execute') order by 1"
-        ), {"n": list(FECHADAS_A_PUBLIC), "u": os.environ[LEITOR_USUARIO]}).scalars().all()
+        ), {"n": list(FECHADAS_A_PUBLIC), "u": usuario}).scalars().all()
         temporaria = conexao.execute(text(
             "select has_database_privilege(:u, current_database(), 'temporary')"
-        ), {"u": os.environ[LEITOR_USUARIO]}).scalar_one()
+        ), {"u": usuario}).scalar_one()
     assert abertas == []
     assert temporaria is False
 
@@ -436,7 +470,9 @@ ABERTAS_AO_LEITOR: dict[str, tuple[str, ...]] = {
 }
 
 #: Uma chamada de cada família verificada pelo servidor, com o SQLSTATE da recusa.
-#: `{pid}` é uma sessão do superusuário, ociosa, aberta pelo próprio teste. Todo
+#: `{pid}` é uma sessão do superusuário, ociosa, aberta pelo próprio teste, e
+#: `{relacao}` uma relação que o leitor alcança — sem `usage` no schema, a recusa
+#: viria da resolução do nome, e não da função que se sonda. Todo
 #: slot pedido é **temporário** — some com a sessão que o criou —, e o teste ainda
 #: apaga, como superusuário, qualquer `__probe_do_leitor*` que sobre (RVL2-3-01).
 RECUSADAS_POR_DENTRO: tuple[tuple[str, str], ...] = (
@@ -453,7 +489,7 @@ RECUSADAS_POR_DENTRO: tuple[tuple[str, str], ...] = (
     ("select pg_import_system_collations('public')", "42501"),
     ("select pg_read_file_old('/etc/hostname', 0, 1)", "42501"),
     ("select pg_rotate_logfile_old()", "42501"),
-    ("select pg_extension_config_dump('consumption.monthly_revenue_by_channel_and_category', '')", "0A000"),
+    ("select pg_extension_config_dump('{relacao}', '')", "0A000"),
     ("select set_config('session_replication_role', 'replica', true)", "42501"),
     ("select pg_cancel_backend({pid})", "42501"),
     ("select pg_terminate_backend({pid}, 0)", "42501"),
@@ -468,17 +504,18 @@ _CHAMAVEIS = (
 )
 
 
-def test_o_que_fica_aberto_ao_leitor_e_o_classificado(motor) -> None:
-    """RVL2-2-01: a lista de fechadas era argumento; este é o oráculo do que sobra."""
+def test_o_que_fica_aberto_ao_leitor_e_o_classificado(motor, declarado) -> None:
+    """RVL2-2-01: a lista de fechadas era argumento; este é o oráculo do que sobra — para cada login."""
+    _, usuario = declarado
     with motor.connect() as conexao:
         abertas = set(conexao.execute(text(
             f"select distinct p.proname from pg_proc p where {_CHAMAVEIS}"
             " and p.pronamespace = 'pg_catalog'::regnamespace"
-        ), {"u": os.environ[LEITOR_USUARIO]}).scalars())
+        ), {"u": usuario}).scalars())
         fora_do_catalogo = conexao.execute(text(
             f"select p.oid::regprocedure::text from pg_proc p where {_CHAMAVEIS}"
             " and p.pronamespace <> 'pg_catalog'::regnamespace order by 1"
-        ), {"u": os.environ[LEITOR_USUARIO]}).scalars().all()
+        ), {"u": usuario}).scalars().all()
     classificadas = set().union(*ABERTAS_AO_LEITOR.values())
     assert sum(map(len, ABERTAS_AO_LEITOR.values())) == len(classificadas), "nome em dois motivos"
     assert not classificadas & set(FECHADAS_A_PUBLIC)
@@ -487,8 +524,10 @@ def test_o_que_fica_aberto_ao_leitor_e_o_classificado(motor) -> None:
     assert fora_do_catalogo == [], "função volátil de usuário executável pelo leitor"
 
 
-def test_o_servidor_recusa_o_que_verifica_por_dentro(motor, leitor) -> None:
+def test_o_servidor_recusa_o_que_verifica_por_dentro(motor, declarado, leitor, materializadas) -> None:
     """As famílias de "verificadas pelo servidor", chamadas pelo leitor: cada uma recusada, e nada fica."""
+    camada, _ = ALCANCE_DE_LEITURA[declarado[0].papel]
+    relacao = next(f"{s}.{t}" for s, t in materializadas if s == camada)
     with motor.connect() as conexao:
         indices = conexao.execute(text(
             "select count(*) from pg_class c join pg_am a on a.oid = c.relam"
@@ -516,7 +555,7 @@ def test_o_servidor_recusa_o_que_verifica_por_dentro(motor, leitor) -> None:
                 with leitor.connect() as conexao:
                     conexao.execute(text("set transaction read write"))
                     try:
-                        conexao.execute(text(comando.format(pid=pid)))
+                        conexao.execute(text(comando.format(pid=pid, relacao=relacao)))
                         aceitas.append(comando)
                     except DBAPIError as erro:
                         assert erro.orig.sqlstate == esperado, (comando, erro.orig.sqlstate, str(erro.orig))
@@ -534,7 +573,7 @@ def test_o_servidor_recusa_o_que_verifica_por_dentro(motor, leitor) -> None:
     assert sobras == [], "slot de sonda criado pelo leitor"
 
 
-def test_padrao_que_o_leitor_tira_de_si_volta_no_garantir(motor, leitor) -> None:
+def test_padrao_que_o_leitor_tira_de_si_volta_no_garantir(motor, declarado, leitor) -> None:
     """RVL2-3-07: o leitor tira o próprio padrão de leitura, no banco e no global, e o `garantir()` repõe.
 
     O padrão por banco vence o global: repor só o global o deixava valendo.
@@ -545,7 +584,7 @@ def test_padrao_que_o_leitor_tira_de_si_volta_no_garantir(motor, leitor) -> None
     `garantir()` seguinte de qualquer modo, que apaga o não declarado (RVL2-4-04)."""
     from mvp_ed1 import governance
 
-    usuario = os.environ[LEITOR_USUARIO]
+    _, usuario = declarado
     with motor.connect() as conexao:
         banco = conexao.execute(text("select current_database()")).scalar_one()
     ajustes = text(
@@ -560,7 +599,7 @@ def test_padrao_que_o_leitor_tira_de_si_volta_no_garantir(motor, leitor) -> None
             conexao.commit()
         with leitor.connect() as conexao:
             assert conexao.execute(text("show default_transaction_read_only")).scalar_one() == "off"
-        governance.garantir(motor, governance.leitor_do_ambiente())
+        governance.garantir(motor, governance.leitores_do_ambiente())
         with leitor.connect() as conexao:
             assert conexao.execute(text("show default_transaction_read_only")).scalar_one() == "on"
             assert conexao.execute(text("show statement_timeout")).scalar_one() == "0"
@@ -575,16 +614,17 @@ def test_padrao_que_o_leitor_tira_de_si_volta_no_garantir(motor, leitor) -> None
             conexao.exec_driver_sql(f"alter role {usuario} set default_transaction_read_only = on")
 
 
-def test_membro_com_nome_que_fecharia_o_identificador_sai_sem_injetar(motor) -> None:
+def test_membro_com_nome_que_fecharia_o_identificador_sai_sem_injetar(motor, declarado) -> None:
     """RVL2-02 com papel de verdade: o `garantir()` o tira do leitor e não executa o resto do nome."""
     from mvp_ed1 import governance
 
-    usuario, nome = os.environ[LEITOR_USUARIO], 'x" from consumption_reader; alter role analyst superuser; --'
+    _, usuario = declarado
+    nome = f'x" from {usuario}; alter role analyst superuser; --'
     with motor.begin() as conexao:
         conexao.exec_driver_sql(f'create role "{nome.replace(chr(34), chr(34) * 2)}" nologin')
         conexao.exec_driver_sql(f'grant "{nome.replace(chr(34), chr(34) * 2)}" to {usuario}')
     try:
-        governance.garantir(motor, governance.leitor_do_ambiente())
+        governance.garantir(motor, governance.leitores_do_ambiente())
         with motor.connect() as conexao:
             membro = conexao.execute(text(
                 "select count(*) from pg_auth_members m join pg_roles g on g.oid = m.roleid"
@@ -598,14 +638,44 @@ def test_membro_com_nome_que_fecharia_o_identificador_sai_sem_injetar(motor) -> 
             conexao.exec_driver_sql(f'drop role if exists "{nome.replace(chr(34), chr(34) * 2)}"')
 
 
-def test_o_login_de_leitura_nao_escala(leitor) -> None:
+def test_membro_a_mais_do_papel_de_leitura_sai_no_garantir_sem_injetar(motor, declarado) -> None:
+    """O papel de leitura não tem outro membro além do próprio login: um dado à mão sai no `garantir()`
+    seguinte (ADR-0059), e o nome dele, que fecharia o identificador, se compõe no servidor (RVL2-02)."""
+    from mvp_ed1 import governance
+
+    declaracao, usuario = declarado
+    nome = f'y" from {declaracao.papel}; alter role {declaracao.papel} superuser; --'
+    citado = '"' + nome.replace('"', '""') + '"'
+    with motor.begin() as conexao:
+        conexao.exec_driver_sql(f"create role {citado} nologin")
+        conexao.exec_driver_sql(f"grant {declaracao.papel} to {citado}")
+    try:
+        governance.garantir(motor, governance.leitores_do_ambiente())
+        with motor.connect() as conexao:
+            membros = _membros(conexao, declaracao.papel)
+            super_ = conexao.execute(text("select rolsuper from pg_roles where rolname = :p"),
+                                     {"p": declaracao.papel}).scalar_one()
+        assert membros == [usuario]
+        assert super_ is False
+    finally:
+        with motor.begin() as conexao:
+            conexao.exec_driver_sql(f"drop role if exists {citado}")
+
+
+def test_o_login_de_leitura_nao_escala(declarado, leitor) -> None:
+    """Nem a outro papel, nem ao superusuário, nem ao login de outro consumidor."""
+    declaracao, usuario = declarado
     superusuario = os.environ["WAREHOUSE_DB_USER"]
-    tentativas = [f"set role {p}" for p in PAPEIS if p != PAPEL_DO_LEITOR]
+    outros_logins = [os.environ[outro.usuario] for outro in LEITORES
+                     if outro is not declaracao and os.environ.get(outro.usuario)]
+    tentativas = [f"set role {p}" for p in PAPEIS if p != declaracao.papel]
+    tentativas += [f"set role {outro}" for outro in outros_logins]
+    tentativas += [f"set session authorization {outro}" for outro in outros_logins]
     tentativas += [
         f"set role {superusuario}",
         f"set session authorization {superusuario}",
-        f"alter role {os.environ[LEITOR_USUARIO]} createrole",
-        f"grant {PAPEL_DO_LEITOR} to auditor",
+        f"alter role {usuario} createrole",
+        f"grant {declaracao.papel} to auditor",
         "create role __probe_do_leitor",
     ]
     escalou: list[str] = []

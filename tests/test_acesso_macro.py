@@ -87,7 +87,8 @@ def test_quem_nao_entra_perde_tudo_e_a_fonte_e_zerada_antes_de_conceder() -> Non
     comandos = renderizar(**GRAFO_MINIMO)
     assert "revoke all privileges on schema consumption from auditor" in comandos
     assert "revoke all privileges on schema raw from analyst" in comandos
-    zera = comandos.index("revoke all privileges on raw.inventory_movements_stream from analyst, auditor, ingestor, streamer, transformer")
+    zera = comandos.index("revoke all privileges on raw.inventory_movements_stream from analyst, auditor, explorer, ingestor, "
+                          "streamer, transformer")
     assert comandos.index("grant insert on raw.inventory_movements_stream to streamer") > zera
     assert comandos.index("grant select on raw.inventory_movements_stream to streamer, transformer") > zera
 

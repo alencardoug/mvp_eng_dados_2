@@ -16,7 +16,7 @@
 
 {% macro bigquery__apply_grants(relation, grant_config, should_revoke=True) %}
     {%- set privileges = {'select': 'roles/bigquery.dataViewer'} -%}
-    {%- set roles = ['ingestor', 'transformer', 'streamer', 'analyst', 'auditor'] -%}
+    {%- set roles = ['ingestor', 'transformer', 'streamer', 'analyst', 'explorer', 'auditor'] -%}
     {%- set translated = {} -%}
     {%- for privilege, grantees in (grant_config or {}).items() -%}
         {%- if privilege not in privileges -%}
@@ -25,7 +25,7 @@
         {%- set principals = [] -%}
         {%- for role in grantees -%}
             {%- if role not in roles -%}
-                {{ exceptions.raise_compiler_error("papel fora do ADR-0011: " ~ role) }}
+                {{ exceptions.raise_compiler_error("papel fora do ADR-0011 e do ADR-0059: " ~ role) }}
             {%- endif -%}
             {%- do principals.append('serviceAccount:mvp-' ~ role ~ '@' ~ target.project ~ '.iam.gserviceaccount.com') -%}
         {%- endfor -%}

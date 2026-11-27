@@ -108,15 +108,21 @@ GARANTIR_REDE = projeto=$$($(CONTEINERES) projeto) \
 	|| docker network create "$${projeto}_default" >/dev/null \
 	|| { echo "ERRO: a rede $${projeto}_default não existe e não consegui criá-la — o Docker respondeu?"; exit 1; }
 
-# O login de leitura (Governança §7) nasce no `garantir()`, e o `.env` de um
-# checkout anterior a ele não tem as chaves: acrescentam-se aqui, como o
-# `airflow-up` faz com os segredos do Airflow. Nunca sobrescreve.
-GARANTIR_LEITOR_NO_ENV = grep -q '^WAREHOUSE_READER_USER=' .env || { \
+# Os logins de leitura (Governança §7, `governance.LEITORES`) nascem no
+# `garantir()`, e o `.env` de um checkout anterior a eles não tem as chaves:
+# acrescentam-se aqui, um par de cada vez, como o `airflow-up` faz com os
+# segredos do Airflow. Nunca sobrescreve. Os nomes são os `padrao` de `LEITORES`.
+GARANTIR_LEITOR_NO_ENV = pw() { LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32; }; \
+	grep -q '^WAREHOUSE_READER_USER=' .env || { \
 	echo "acrescentando o login de leitura do armazém ao .env"; \
-	pw() { LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32; }; \
 	{ echo ""; echo "\# Login só de leitura do armazém (v1.1.0) — acrescentado por 'make dbt-build'."; \
 	  echo "WAREHOUSE_READER_USER=consumption_reader"; \
-	  echo "WAREHOUSE_READER_PASSWORD=$$(pw)"; } >> .env; }
+	  echo "WAREHOUSE_READER_PASSWORD=$$(pw)"; } >> .env; }; \
+	grep -q '^WAREHOUSE_EXPLORER_USER=' .env || { \
+	echo "acrescentando o login de leitura de analytics ao .env"; \
+	{ echo ""; echo "\# Login só de leitura de analytics, do nl_sql (ADR-0059) — acrescentado por 'make dbt-build'."; \
+	  echo "WAREHOUSE_EXPLORER_USER=nl_sql_reader"; \
+	  echo "WAREHOUSE_EXPLORER_PASSWORD=$$(pw)"; } >> .env; }
 
 # O livro retido da memória do legado (v1.1.0, H6): a raiz em que a CLI e a DAG
 # registram cada tentativa de captura. Um `.env` de antes dele a ganha aqui,
@@ -235,6 +241,8 @@ env: ## Gera um .env com portas padrão e senhas aleatórias (não sobrescreve)
 		echo "WAREHOUSE_DB_PORT=5434"; \
 		echo "WAREHOUSE_READER_USER=consumption_reader"; \
 		echo "WAREHOUSE_READER_PASSWORD=$$(pw)"; \
+		echo "WAREHOUSE_EXPLORER_USER=nl_sql_reader"; \
+		echo "WAREHOUSE_EXPLORER_PASSWORD=$$(pw)"; \
 		echo ""; \
 		echo "# Livro retido da memória do legado (v1.1.0) — fora do Git, montado no Airflow."; \
 		echo "LEGACY_LEDGER_DIR=$(abspath data/memoria_do_legado)"; \

@@ -492,9 +492,10 @@ sources:
           owner: data_custodian
           # O `analyst` (o login de leitura dos consumidores) lê **só esta view** em `governance`, porque
           # o BI a consulta na transação de captura (ADR-0054); a view roda com os privilégios do dono, e
-          # a tabela do log continua negada a ele (decisão do Owner, 15/11/2026).
+          # a tabela do log continua negada a ele (decisão do Owner, 15/11/2026). O `explorer` também, e
+          # pela mesma razão: o `nl_sql` exporta só com a procedência verificada (ADR-0059).
           grants:
-            select: [analyst, auditor, transformer]
+            select: [analyst, auditor, explorer, transformer]
         columns:
 {procedencia}
       - name: _versions

@@ -1182,3 +1182,73 @@ def test_o_rebuild_sem_tratamento_nao_registra(tmp_path):
     r, chamadas = _make(tmp_path, "dbt-rebuild", simulados={".venv/bin/python": PYTHON_DO_DIGEST})
     assert r.returncode == 0, r.stdout + r.stderr
     assert not any("recovery.ledger treatment" in c for c in chamadas), chamadas
+
+
+# ── Os logins de leitura no `.env` (Governança §7, ADR-0059) ──────────────────
+
+
+def _env(caminho: pathlib.Path) -> dict[str, str]:
+    linhas = caminho.read_text(encoding="utf-8").splitlines()
+    return dict(l.split("=", 1) for l in linhas if l and not l.startswith("#") and "=" in l)
+
+
+def _acrescentar_leitores(tmp_path: pathlib.Path, env_texto: str) -> tuple[subprocess.CompletedProcess[str], dict]:
+    """A variável `GARANTIR_LEITOR_NO_ENV` de verdade, num alvo de sonda, sobre um `.env` dado."""
+    r, _ = _make(tmp_path, "--eval=sonda-leitores: ; @$(GARANTIR_LEITOR_NO_ENV)", "sonda-leitores",
+                 env_texto=env_texto)
+    return r, _env(tmp_path / "checkout" / ".env")
+
+
+def test_o_env_sem_logins_ganha_um_par_por_leitor_com_o_nome_padrao(tmp_path):
+    from mvp_ed1 import governance
+
+    r, env = _acrescentar_leitores(tmp_path, "WAREHOUSE_DB_USER=mvp_warehouse\n")
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    leitores = governance.leitores_do_ambiente(env)
+    assert [(u, p) for u, _, p in leitores] == [(l.padrao, l.papel) for l in governance.LEITORES]
+    senhas = [s for _, s, _ in leitores]
+    assert len(set(senhas)) == len(senhas), "a mesma senha em dois logins"
+
+
+def test_o_env_com_o_login_do_bi_ganha_so_o_que_falta_e_nada_muda(tmp_path):
+    from mvp_ed1 import governance
+
+    bi, nl_sql = governance.LEITORES
+    antes = f"WAREHOUSE_DB_USER=mvp_warehouse\n{bi.usuario}=meu_leitor\n{bi.senha}={'A' * 32}\n"
+    r, env = _acrescentar_leitores(tmp_path, antes)
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "checkout" / ".env").read_text(encoding="utf-8").startswith(antes), "sobrescreveu o .env"
+    assert env[bi.usuario] == "meu_leitor" and env[bi.senha] == "A" * 32
+    assert env[nl_sql.usuario] == nl_sql.padrao
+
+
+def test_o_env_completo_nao_muda(tmp_path):
+    from mvp_ed1 import governance
+
+    completo = "WAREHOUSE_DB_USER=mvp_warehouse\n" + "".join(
+        f"{l.usuario}={l.padrao}\n{l.senha}={'B' * 32}\n" for l in governance.LEITORES)
+    r, _ = _acrescentar_leitores(tmp_path, completo)
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "checkout" / ".env").read_text(encoding="utf-8") == completo
+
+
+def test_make_env_gera_todos_os_logins_de_leitura(tmp_path):
+    from mvp_ed1 import governance
+
+    r, _ = _make(tmp_path, "env", "FORCE=1")
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = _env(tmp_path / "checkout" / ".env")
+    assert [(u, p) for u, _, p in governance.leitores_do_ambiente(env)] == [
+        (l.padrao, l.papel) for l in governance.LEITORES]
+
+
+def test_o_env_example_declara_cada_login_de_leitura_sem_valor():
+    from mvp_ed1 import governance
+
+    exemplo = _env(RAIZ / ".env.example")
+    for leitor in governance.LEITORES:
+        assert exemplo.get(leitor.usuario) == "" and exemplo.get(leitor.senha) == "", leitor.usuario

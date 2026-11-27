@@ -41,13 +41,15 @@ def database_url(prefix: str = SOURCE) -> str:
     return f"postgresql+psycopg://{user}:{password}@{host}:{port}/{name}"
 
 
-def reader_url() -> str:
-    """URL do login só de leitura (`WAREHOUSE_READER_*`), no banco e na porta do armazém.
+def reader_url(usuario: str = "WAREHOUSE_READER_USER", senha: str = "WAREHOUSE_READER_PASSWORD") -> str:
+    """URL de um login só de leitura, no banco e na porta do armazém.
 
-    É a conexão de quem consome de fora: lê `consumption` e nada mais
-    (Governança §7). Ausente no `.env`, a mensagem diz o que falta.
+    É a conexão de quem consome de fora, e cada consumidor tem a sua: `usuario` e
+    `senha` são as variáveis do `.env` de um dos `governance.LEITORES` — por padrão,
+    o dos consumidores das views (`WAREHOUSE_READER_*`), que lê `consumption`. O que
+    cada um alcança é a Governança §7. Ausente no `.env`, a mensagem diz o que falta.
     """
-    ausentes = [v for v in ("WAREHOUSE_READER_USER", "WAREHOUSE_READER_PASSWORD") if not os.environ.get(v)]
+    ausentes = [v for v in (usuario, senha) if not os.environ.get(v)]
     if ausentes:
         raise RuntimeError(
             "variáveis de ambiente ausentes: " + ", ".join(ausentes) + ". "
@@ -55,6 +57,4 @@ def reader_url() -> str:
         )
     base = database_url(WAREHOUSE)
     _, resto = base.split("@", 1)
-    user = quote_plus(os.environ["WAREHOUSE_READER_USER"])
-    password = quote_plus(os.environ["WAREHOUSE_READER_PASSWORD"])
-    return f"postgresql+psycopg://{user}:{password}@{resto}"
+    return f"postgresql+psycopg://{quote_plus(os.environ[usuario])}:{quote_plus(os.environ[senha])}@{resto}"

@@ -13,6 +13,7 @@ locals {
     transformer = "dbt: escreve staging, trusted, analytics, consumption, quarantine e snapshots."
     streamer    = "Caminho quente: escreve o destino em raw."
     analyst     = "Lê consumption, e só consumption."
+    explorer    = "Lê as tabelas de analytics e, em governance, só a procedência (ADR-0059)."
     auditor     = "Lê quarantine e governance; não escreve."
   }
 }

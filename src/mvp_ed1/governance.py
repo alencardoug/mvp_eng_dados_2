@@ -16,9 +16,10 @@ aqui: é declarado camada a camada no dbt (`+grants`, `meta.writers`,
 `meta.grants`) e aplicado ao fim de cada execução
 (`macros/aplicar_acesso_por_camada.sql`).
 
-O **login de leitura** nasce aqui pela mesma razão (N4 do plano do
-`bi-como-codigo`, v1.1.0): o primeiro consumidor que se conecta como membro do
-próprio papel, em vez do superusuário. Ver `_garantir_leitor`.
+Os **logins de leitura** nascem aqui pela mesma razão (N4 do plano do
+`bi-como-codigo`, v1.1.0; ADR-0059): cada consumidor que se conecta o faz como
+membro do próprio papel, em vez do superusuário. Ver `LEITORES` e
+`_garantir_leitor`.
 
 Se a Etapa 11 decidir levar o armazém para o Alembic, esta lista é o que vira
 histórico; até lá, é o que impede DDL solto.
@@ -34,33 +35,57 @@ import os
 import re
 import secrets
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 from sqlalchemy import Engine, text
 
 SCHEMA = "governance"
 
-#: Papéis de acesso (ADR-0011, Governança §7), na ordem da tabela. São grupos de
-#: privilégio **sem login**: quem se conecta é membro de um deles — hoje o único
-#: login do armazém é o superusuário do `.env`, que os assume por `set role`.
-#: Sem login não há senha nova no `.env`, e o equivalente na fase GCP é o mesmo:
-#: grupo IAM ou conta de serviço, nunca uma credencial por papel.
-PAPEIS: tuple[str, ...] = ("ingestor", "transformer", "streamer", "analyst", "auditor")
+#: Papéis de acesso (ADR-0011, ADR-0059, Governança §7), na ordem da tabela. São
+#: grupos de privilégio **sem login**: o pipeline se conecta como o superusuário
+#: do `.env`, que os assume por `set role`, e cada consumidor de fora, pelo próprio
+#: login de leitura, membro de um deles (`LEITORES`). O papel não tem senha, e o
+#: equivalente na fase GCP é o mesmo: conta de serviço por papel, sem chave.
+#: O nome é uma palavra só: a conta de serviço é `mvp-<papel>`, e o id dela não
+#: aceita sublinhado (ADR-0059).
+PAPEIS: tuple[str, ...] = ("ingestor", "transformer", "streamer", "analyst", "explorer", "auditor")
 
 _DESCRICAO_DOS_PAPEIS: dict[str, str] = {
     "ingestor": "Escreve raw e raw_legacy (Airbyte) e o certificado de captura em governance; lê só o que é seu.",
     "transformer": "Escreve staging, trusted, analytics, consumption, quarantine e snapshots (dbt); lê as camadas anteriores.",
     "streamer": "Escreve raw.inventory_movements_stream (Beam, ADR-0031); nada mais.",
     "analyst": "Lê consumption, e só consumption — o contrato de consumo é a view (ADR-0008).",
+    "explorer": "Lê as tabelas de analytics, o modelo dimensional, e em governance só a procedência (ADR-0059).",
     "auditor": "Lê quarantine e governance; não escreve.",
 }
 
-#: Variáveis do `.env` com o login de leitura. O banco, a porta e o host são os
-#: do armazém (`WAREHOUSE_DB_*`): muda só quem se conecta.
-LEITOR_USUARIO = "WAREHOUSE_READER_USER"
-LEITOR_SENHA = "WAREHOUSE_READER_PASSWORD"
 
-#: O papel do leitor — e o único. Membro de `analyst`, ele lê o que `analyst` lê.
-PAPEL_DO_LEITOR = "analyst"
+@dataclass(frozen=True)
+class Leitor:
+    """Um login de leitura declarado: as variáveis do `.env` que o nomeiam, o papel de que ele é membro
+    — e só dele —, o nome que `make env` e `make dbt-build` escrevem e quem o usa. O banco, a porta e o
+    host são os do armazém (`WAREHOUSE_DB_*`): muda só quem se conecta."""
+
+    usuario: str
+    senha: str
+    papel: str
+    padrao: str
+    consumidor: str
+
+
+#: Os logins de leitura, um por consumidor que se conecta (Governança §7). Cada um lê o que o papel
+#: dele lê, e nada mais: o dos consumidores das views (v1.1.0) e o do `nl_sql`, que lê o modelo
+#: dimensional (ADR-0059). Um consumidor novo é uma entrada aqui, com o papel que a §7 lhe dá.
+LEITORES: tuple[Leitor, ...] = (
+    Leitor("WAREHOUSE_READER_USER", "WAREHOUSE_READER_PASSWORD", "analyst", "consumption_reader",
+           "os consumidores das views de fora do armazém (v1.1.0)"),
+    Leitor("WAREHOUSE_EXPLORER_USER", "WAREHOUSE_EXPLORER_PASSWORD", "explorer", "nl_sql_reader",
+           "o nl_sql, que lê as tabelas de analytics (ADR-0059)"),
+)
+
+#: Os papéis que um login de leitura pode receber. Um papel que escreve nunca entra aqui.
+PAPEIS_DE_LEITURA: frozenset[str] = frozenset(leitor.papel for leitor in LEITORES)
 
 #: Conferidos com `fullmatch`: `$` com `match` aceitava um `\n` no fim (RVL2-02).
 _NOME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
@@ -280,40 +305,53 @@ def _verificador_scram(senha: str, iteracoes: int = 4096) -> str:
     return f"SCRAM-SHA-256${iteracoes}:{b64(sal)}${b64(hashlib.sha256(cliente).digest())}:{b64(servidor)}"
 
 
-def leitor_do_ambiente(ambiente: dict[str, str] | None = None) -> tuple[str, str] | None:
-    """`(usuário, senha)` do login de leitura, ou `None` se o `.env` não o declara."""
+def leitores_do_ambiente(ambiente: dict[str, str] | None = None) -> list[tuple[str, str, str]]:
+    """`(usuário, senha, papel)` de cada login de `LEITORES` que o `.env` declara, na ordem de `LEITORES`.
+
+    O que o `.env` não declara fica de fora; meia declaração, um nome que seja papel ou o superusuário,
+    uma senha fora da forma de `make env` e **o mesmo login em dois leitores** são recusados. O último
+    importa: cada `_garantir_leitor` tira do login todo papel que não é o dele, e dois leitores com o
+    mesmo nome se desfariam um ao outro a cada execução."""
     ambiente = os.environ if ambiente is None else ambiente
-    usuario, senha = ambiente.get(LEITOR_USUARIO), ambiente.get(LEITOR_SENHA)
-    if not usuario and not senha:
-        return None
-    if not usuario or not senha:
-        raise RuntimeError(f"defina {LEITOR_USUARIO} e {LEITOR_SENHA} juntos no .env, ou nenhum dos dois")
-    if not _NOME.fullmatch(usuario) or usuario in PAPEIS or usuario == ambiente.get("WAREHOUSE_DB_USER"):
-        raise RuntimeError(f"{LEITOR_USUARIO} inválido: um nome novo, minúsculo, que não seja papel nem o superusuário")
-    if not _SENHA.fullmatch(senha):
-        raise RuntimeError(f"{LEITOR_SENHA} fora da forma de `make env`: 24 ou mais letras e dígitos")
-    return usuario, senha
+    saida: list[tuple[str, str, str]] = []
+    for leitor in LEITORES:
+        usuario, senha = ambiente.get(leitor.usuario), ambiente.get(leitor.senha)
+        if not usuario and not senha:
+            continue
+        if not usuario or not senha:
+            raise RuntimeError(f"defina {leitor.usuario} e {leitor.senha} juntos no .env, ou nenhum dos dois")
+        if not _NOME.fullmatch(usuario) or usuario in PAPEIS or usuario == ambiente.get("WAREHOUSE_DB_USER"):
+            raise RuntimeError(f"{leitor.usuario} inválido: um nome novo, minúsculo, que não seja papel nem o superusuário")
+        if not _SENHA.fullmatch(senha):
+            raise RuntimeError(f"{leitor.senha} fora da forma de `make env`: 24 ou mais letras e dígitos")
+        if any(usuario == outro for outro, _, _ in saida):
+            raise RuntimeError(f"{leitor.usuario} repete o login de outro leitor: cada consumidor tem o próprio")
+        saida.append((usuario, senha, leitor.papel))
+    return saida
 
 
-def _garantir_leitor(conexao, usuario: str, senha: str) -> None:
-    """O login de leitura, inteiro, a cada execução — como os papéis.
+def _garantir_leitor(conexao, usuario: str, senha: str, papel: str) -> None:
+    """Um login de leitura, inteiro, a cada execução — como os papéis.
 
-    Membro de `analyst` e de nada mais, sem `admin option`; sem nenhum dos
-    atributos que escalam (`superuser`, `createdb`, `createrole`, `replication`,
-    `bypassrls`); leitura como padrão da sessão, e nenhum outro padrão — nem o
-    global nem o de banco nenhum; e a senha do `.env`, reposta a
-    cada vez, para que o `.env` seja sempre a verdade. O que já estiver diferente
-    é desfeito — o mesmo princípio do `on-run-end`, que revoga o não declarado.
+    Membro de `papel` (um de `PAPEIS_DE_LEITURA`) e de nada mais, sem `admin
+    option`, e o único membro dele; sem nenhum dos atributos que escalam
+    (`superuser`, `createdb`, `createrole`, `replication`, `bypassrls`); leitura
+    como padrão da sessão, e nenhum outro padrão — nem o global nem o de banco
+    nenhum; e a senha do `.env`, reposta a cada vez, para que o `.env` seja
+    sempre a verdade. O que já estiver diferente é desfeito — o mesmo princípio
+    do `on-run-end`, que revoga o não declarado.
 
-    E `temporary` sai de `PUBLIC` no banco, com as funções de `FECHADAS_A_PUBLIC`:
-    sem isso, todo login cria tabela temporária e *large object* e toma os locks
-    da captura, e "não escreve" teria exceções. Os demais logins são o
-    superusuário, a quem a revogação não alcança.
+    As revogações de `PUBLIC` que valem para todo login (`_fechar_a_public`)
+    ficam fora daqui: `garantir()` as aplica uma vez, depois dos leitores.
 
     O que vem do catálogo — os papéis de que o login é membro, o nome do banco,
     as assinaturas das funções — se compõe no servidor, com `format('%I')`, e
     nunca passa por texto Python (RVL2-02). O que vem do `.env` já chega
-    validado por `leitor_do_ambiente`."""
+    validado por `leitores_do_ambiente`; o papel vem de `LEITORES`, e um que não
+    seja de leitura é recusado antes de qualquer comando."""
+    if papel not in PAPEIS_DE_LEITURA:
+        raise RuntimeError(f"papel {papel!r} não é de leitura: um login de leitura só recebe {sorted(PAPEIS_DE_LEITURA)}")
+    consumidor = next(leitor.consumidor for leitor in LEITORES if leitor.papel == papel)
     conexao.execute(text(
         f"""
         do $$
@@ -359,21 +397,41 @@ def _garantir_leitor(conexao, usuario: str, senha: str) -> None:
         begin
             for r in select g.rolname from pg_auth_members m join pg_roles g on g.oid = m.roleid
                      join pg_roles u on u.oid = m.member
-                     where u.rolname = '{usuario}' and g.rolname <> '{PAPEL_DO_LEITOR}' loop
+                     where u.rolname = '{usuario}' and g.rolname <> '{papel}' loop
                 execute format('revoke %I from %I', r.rolname, '{usuario}');
             end loop;
         end
         $$
         """
     ))
-    conexao.execute(text(f"revoke admin option for {PAPEL_DO_LEITOR} from {usuario}"))
-    conexao.execute(text(f"grant {PAPEL_DO_LEITOR} to {usuario}"))
-    conexao.execute(text(f"comment on role {usuario} is 'Login só de leitura, membro de {PAPEL_DO_LEITOR}: o consumidor de fora do armazém (v1.1.0).'"))
-    _fechar_a_public(conexao)
+    conexao.execute(text(f"revoke admin option for {papel} from {usuario}"))
+    conexao.execute(text(f"grant {papel} to {usuario}"))
+    # E o inverso: o papel não tem outro membro além do login dele. Um membro dado à mão leria o que o
+    # papel lê sem estar em `LEITORES`; sai aqui, com o nome composto no servidor (RVL2-02).
+    conexao.execute(text(
+        f"""
+        do $$
+        declare r record;
+        begin
+            for r in select u.rolname from pg_auth_members m join pg_roles g on g.oid = m.roleid
+                     join pg_roles u on u.oid = m.member
+                     where g.rolname = '{papel}' and u.rolname <> '{usuario}' loop
+                execute format('revoke %I from %I', '{papel}', r.rolname);
+            end loop;
+        end
+        $$
+        """
+    ))
+    conexao.execute(text(f"comment on role {usuario} is 'Login só de leitura, membro de {papel}: {consumidor}.'"))
 
 
 def _fechar_a_public(conexao) -> None:
     """`temporary` no banco e `EXECUTE` em cada assinatura de `FECHADAS_A_PUBLIC`, tirados de `PUBLIC`.
+
+    Sem isso, todo login cria tabela temporária e *large object* e toma os locks
+    da captura, e "não escreve" teria exceções. Vale para todos os logins de
+    leitura de uma vez; os demais logins são o superusuário, a quem a revogação
+    não alcança.
 
     Um nome da lista que o `pg_catalog` não tem é erro, não pulo: uma versão do
     PostgreSQL que o renomeasse deixaria o caminho aberto calada."""
@@ -537,10 +595,11 @@ def garantir_papeis(engine: Engine) -> None:
         _garantir_papeis(conexao)
 
 
-def garantir(engine: Engine, leitor: tuple[str, str] | None = None) -> list[str]:
+def garantir(engine: Engine, leitores: Sequence[tuple[str, str, str]] = ()) -> list[str]:
     """Aplica as migrações que faltam e devolve os nomes aplicados nesta chamada.
 
-    Com `leitor`, garante também o login de leitura (`_garantir_leitor`)."""
+    Com `leitores` (o que `leitores_do_ambiente` devolve), garante também cada login de leitura
+    (`_garantir_leitor`) e, uma vez, as revogações de `PUBLIC` que valem para todos eles."""
     aplicadas: list[str] = []
     with engine.begin() as conexao:
         conexao.execute(text(f"create schema if not exists {SCHEMA}"))
@@ -561,8 +620,10 @@ def garantir(engine: Engine, leitor: tuple[str, str] | None = None) -> list[str]
             conexao.execute(text(f"insert into {SCHEMA}._versions (nome) values (:n)"), {"n": nome})
             aplicadas.append(nome)
         _garantir_papeis(conexao)
-        if leitor is not None:
-            _garantir_leitor(conexao, *leitor)
+        for usuario, senha, papel in leitores:
+            _garantir_leitor(conexao, usuario, senha, papel)
+        if leitores:
+            _fechar_a_public(conexao)
     return aplicadas
 
 
@@ -716,11 +777,14 @@ def main(argv: list[str] | None = None) -> int:
                "sem_linha": "governance: esta execução não escreve o armazém; nada a confirmar"}[resultado])
         return 0
     if args.comando == "garantir":
-        leitor = leitor_do_ambiente()
-        aplicadas = garantir(engine, leitor)
+        leitores = leitores_do_ambiente()
+        aplicadas = garantir(engine, leitores)
         print("governance: " + (", ".join(aplicadas) if aplicadas else "nada a aplicar"))
-        if leitor is None:
-            print(f"governance: aviso — sem {LEITOR_USUARIO} no .env, o login de leitura não foi garantido")
+        garantidos = {papel for _, _, papel in leitores}
+        for leitor in LEITORES:
+            if leitor.papel not in garantidos:
+                print(f"governance: aviso — sem {leitor.usuario} no .env, o login de leitura de {leitor.papel} "
+                      "não foi garantido")
     else:
         print("\n".join(versoes(engine)) or "governance: nenhuma migração aplicada")
     return 0
